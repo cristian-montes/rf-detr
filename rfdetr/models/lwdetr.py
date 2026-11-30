@@ -605,8 +605,11 @@ class SetCriterion(nn.Module):
         del target_masks
         return losses
     def loss_attributes(self, outputs, targets, indices, num_boxes):
-        """Compute BCE-with-logits loss for attributes on matched pairs.
-        Expects outputs to contain 'pred_attributes' of shape [B, Q, A] and targets with key 'attributes' as [N, A].
+        """Compute regression (smooth-L1) loss for continuous attributes (0..1).
+
+        Expects outputs to contain 'pred_attributes' of shape [B, Q, A] and targets
+        with key 'attributes' as [N, A]. Ripeness is a continuous 0..1 scalar, so we
+        use smooth-L1 instead of BCE (which is for 0/1 classification).
         """
         if 'pred_attributes' not in outputs: return {}
         pred_attr = outputs['pred_attributes']  # [B, Q, A]
@@ -617,7 +620,10 @@ class SetCriterion(nn.Module):
                 'loss_attr': src_attr.sum(),
             }
         tgt_attr = torch.cat([t['attributes'][j] for t, (_, j) in zip(targets, indices)], dim=0).to(src_attr.dtype)
-        loss = F.binary_cross_entropy_with_logits(src_attr, tgt_attr, reduction='sum') / max(num_boxes, 1)
+        # Regression on the continuous attribute. The head emits a single logit per
+        # query; apply sigmoid so it lives in [0,1] and matches tgt_attr (0..1).
+        src_attr = torch.sigmoid(src_attr)
+        loss = F.smooth_l1_loss(src_attr, tgt_attr, reduction='sum') / max(num_boxes, 1)
         return {'loss_attr': loss}
     
  
