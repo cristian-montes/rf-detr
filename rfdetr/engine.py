@@ -431,9 +431,11 @@ def evaluate(model, criterion, postprocess, data_loader, base_ds, device, args=N
                 if b_idx.numel() > 0:
                     src_attr = pred_attr[b_idx, s_idx]
                     tgt_attr = torch.cat([t['attributes'][j] for t, (_, j) in zip(targets, indices)], dim=0).to(src_attr.dtype)
-                    bce = F.binary_cross_entropy_with_logits(src_attr, tgt_attr, reduction='mean').item()
-                    acc = ((src_attr.sigmoid() > 0.5) == (tgt_attr > 0.5)).float().mean().item()
-                    metric_logger.update(attr_bce=bce, attr_acc=acc)
+                    # Attributes are already 0..1 (sigmoid in forward). Report the
+                    # regression error and mean absolute error (in 0..1 units).
+                    attr_l1 = F.smooth_l1_loss(src_attr, tgt_attr, reduction='mean').item()
+                    acc = (src_attr - tgt_attr).abs().mean().item()
+                    metric_logger.update(attr_bce=attr_l1, attr_acc=acc)
             except Exception:
                 pass
 

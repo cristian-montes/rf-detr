@@ -194,10 +194,11 @@ class LWDETR(nn.Module):
 
             outputs_class = self.class_embed(hs)
             outputs_attr = None
-            print(f'DEBUG_FWD: self.attr_embed is {type(self.attr_embed)}')
-            print(f'DEBUG_FWD: self.attr_embed is None? {self.attr_embed is None}')
             if self.attr_embed is not None:
-                outputs_attr = self.attr_embed(hs)
+                # Emit a continuous 0..1 ripeness directly (sigmoid baked in), so the
+                # model output is a ready-to-use score and nothing downstream needs
+                # to transform it. The loss consumes these 0..1 values directly.
+                outputs_attr = self.attr_embed(hs).sigmoid()
 
             if self.segmentation_head is not None:
                 outputs_masks = seg_head_fwd(features[0].tensors, hs, samples.tensors.shape[-2:])
@@ -605,14 +606,14 @@ class SetCriterion(nn.Module):
         del target_masks
         return losses
     def loss_attributes(self, outputs, targets, indices, num_boxes):
-        """Compute regression (smooth-L1) loss for continuous attributes (0..1).
+        """Regression (smooth-L1) loss for continuous 0..1 attributes.
 
-        Expects outputs to contain 'pred_attributes' of shape [B, Q, A] and targets
-        with key 'attributes' as [N, A]. Ripeness is a continuous 0..1 scalar, so we
-        use smooth-L1 instead of BCE (which is for 0/1 classification).
+        The model's `pred_attributes` are already sigmoid'd to 0..1 in forward,
+        so here we compare them directly against 0..1 targets with smooth-L1
+        (regression), not BCE (which is for 0/1 classification).
         """
         if 'pred_attributes' not in outputs: return {}
-        pred_attr = outputs['pred_attributes']  # [B, Q, A]
+        pred_attr = outputs['pred_attributes']  # [B, Q, A], already 0..1
         idx = self._get_src_permutation_idx(indices)
         src_attr = pred_attr[idx]  # [N, A]
         if src_attr.numel() == 0:
@@ -620,9 +621,6 @@ class SetCriterion(nn.Module):
                 'loss_attr': src_attr.sum(),
             }
         tgt_attr = torch.cat([t['attributes'][j] for t, (_, j) in zip(targets, indices)], dim=0).to(src_attr.dtype)
-        # Regression on the continuous attribute. The head emits a single logit per
-        # query; apply sigmoid so it lives in [0,1] and matches tgt_attr (0..1).
-        src_attr = torch.sigmoid(src_attr)
         loss = F.smooth_l1_loss(src_attr, tgt_attr, reduction='sum') / max(num_boxes, 1)
         return {'loss_attr': loss}
     
